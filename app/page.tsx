@@ -1,65 +1,277 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import { useState, useMemo, useCallback } from 'react';
+import HeaderSnapshot from '@/components/HeaderSnapshot';
+import SimulationList from '@/components/SimulationList';
+import SkillsChart from '@/components/SkillsChart';
+import RecommendationsPanel from '@/components/RecommendationsPanel';
+import SimulationModal from '@/components/SimulationModal';
+import SearchAndFilter from '@/components/SearchAndFilter';
+import { ToastContainer } from '@/components/Toast';
+import { useToast } from '@/hooks/useToast';
+import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { mockDashboardData, calculateKPIs } from '@/data/mockData';
+import { Simulation, DashboardData } from '@/types';
+import { BarChart3, Radar } from 'lucide-react';
+
+export default function Dashboard() {
+  // State management
+  const [selectedSkillId, setSelectedSkillId] = useState<string | undefined>(undefined);
+  const [selectedSimulation, setSelectedSimulation] = useState<Simulation | null>(null);
+  const [filteredSimulations, setFilteredSimulations] = useState<Simulation[]>(mockDashboardData.simulations);
+  const [chartType, setChartType] = useState<'bar' | 'radar'>('bar');
+  const [sortBy, setSortBy] = useState<'date' | 'progress' | 'score' | 'name'>('date');
+  
+  // Persist simulations to localStorage
+  const [simulations, setSimulations] = useLocalStorage<Simulation[]>(
+    'simulations',
+    mockDashboardData.simulations
+  );
+  
+  // Persist skills to localStorage
+  const [skills, setSkills] = useLocalStorage(
+    'skills',
+    mockDashboardData.skills
+  );
+  
+  const { toasts, showToast, removeToast } = useToast();
+
+  // Calculate KPIs based on current simulations
+  const kpis = useMemo(() => calculateKPIs(simulations), [simulations]);
+
+  // Sort simulations
+  const sortedSimulations = useMemo(() => {
+    const sims = [...filteredSimulations];
+    switch (sortBy) {
+      case 'progress':
+        return sims.sort((a, b) => b.progress - a.progress);
+      case 'score':
+        return sims.sort((a, b) => (b.score || 0) - (a.score || 0));
+      case 'name':
+        return sims.sort((a, b) => a.title.localeCompare(b.title));
+      case 'date':
+      default:
+        return sims.sort((a, b) => {
+          if (!a.lastActivityDate) return 1;
+          if (!b.lastActivityDate) return -1;
+          return new Date(b.lastActivityDate).getTime() - new Date(a.lastActivityDate).getTime();
+        });
+    }
+  }, [filteredSimulations, sortBy]);
+
+  // Handle skill click
+  const handleSkillClick = useCallback((skillId: string | undefined) => {
+    setSelectedSkillId(skillId);
+    if (skillId) {
+      const skill = skills.find((s: any) => s.id === skillId);
+      if (skill) {
+        showToast(`Filtering by ${skill.name} skill`, 'info');
+      }
+    }
+  }, [skills, showToast]);
+
+  // Handle simulation click - open modal
+  const handleSimulationClick = useCallback((simulation: Simulation) => {
+    setSelectedSimulation(simulation);
+  }, []);
+
+  // Update simulation progress
+  const handleUpdateProgress = useCallback((id: string, progress: number) => {
+    setSimulations((prev) =>
+      prev.map((sim) => {
+        if (sim.id === id) {
+          const updated = {
+            ...sim,
+            progress,
+            lastActivityDate: new Date().toISOString().split('T')[0],
+            status: progress > 0 && progress < 100 ? 'in-progress' as const : sim.status,
+          };
+          
+          // Update selected simulation if it's the one being updated
+          if (selectedSimulation?.id === id) {
+            setSelectedSimulation(updated);
+          }
+          
+          return updated;
+        }
+        return sim;
+      })
+    );
+    
+    if (progress === 100) {
+      showToast(`Progress updated to 100%! Ready to complete.`, 'success');
+    } else {
+      showToast(`Progress updated to ${progress}%`, 'info');
+    }
+  }, [setSimulations, selectedSimulation, showToast]);
+
+  // Complete simulation
+  const handleComplete = useCallback((id: string) => {
+    setSimulations((prev) =>
+      prev.map((sim) => {
+        if (sim.id === id) {
+          // Generate a random score between 70-100 if not already set
+          const score = sim.score || Math.floor(Math.random() * 31) + 70;
+          
+          // Update skills based on simulation completion
+          setSkills((prevSkills: any[]) =>
+            prevSkills.map((skill) => {
+              if (sim.skills.includes(skill.id)) {
+                // Increase skill score by 5-15 points
+                const increase = Math.floor(Math.random() * 11) + 5;
+                const newScore = Math.min(100, skill.score + increase);
+                const newProficiency = 
+                  newScore >= 80 ? 'Advanced' :
+                  newScore >= 60 ? 'Intermediate' : 'Beginner';
+                
+                return {
+                  ...skill,
+                  score: newScore,
+                  proficiency: newProficiency,
+                };
+              }
+              return skill;
+            })
+          );
+          
+          const completed = {
+            ...sim,
+            progress: 100,
+            status: 'completed' as const,
+            score,
+            lastActivityDate: new Date().toISOString().split('T')[0],
+          };
+          
+          // Update selected simulation
+          if (selectedSimulation?.id === id) {
+            setSelectedSimulation(completed);
+          }
+          
+          return completed;
+        }
+        return sim;
+      })
+    );
+    
+    showToast('🎉 Simulation completed! Your skills have improved!', 'success');
+  }, [setSimulations, setSkills, selectedSimulation, showToast]);
+
+  // Start simulation
+  const handleStartSimulation = useCallback((id: string) => {
+    handleUpdateProgress(id, 1);
+    showToast('Simulation started! Good luck!', 'info');
+  }, [handleUpdateProgress, showToast]);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="min-h-screen">
+      <ToastContainer toasts={toasts} onClose={removeToast} />
+      
+      {selectedSimulation && (
+        <SimulationModal
+          simulation={selectedSimulation}
+          skills={skills}
+          onClose={() => setSelectedSimulation(null)}
+          onUpdateProgress={handleUpdateProgress}
+          onComplete={handleComplete}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+      )}
+
+      <div className="container mx-auto px-4 py-8 max-w-7xl">
+        {/* Header Snapshot */}
+        <HeaderSnapshot 
+          learner={mockDashboardData.learner} 
+          kpis={kpis} 
+        />
+
+        {/* Main Content Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Left Column - Main Content */}
+          <div className="lg:col-span-2 space-y-6">
+            {/* Skills Chart with Toggle */}
+            <div className="glass rounded-2xl shadow-xl p-6 mb-6 animate-fade-in border border-white/20">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-2xl font-bold text-gray-900">Skills Overview</h2>
+                <div className="flex items-center gap-2">
+                  {selectedSkillId && (
+                    <button
+                      onClick={() => handleSkillClick(undefined)}
+                      className="px-3 py-1.5 text-sm bg-gray-100 text-gray-700 hover:bg-gray-200 rounded-lg transition-colors"
+                    >
+                      Clear Filter
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setChartType('bar')}
+                    className={`p-2 rounded-lg transition-colors ${
+                      chartType === 'bar'
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    }`}
+                    aria-label="Bar chart"
+                    title="Bar Chart"
+                  >
+                    <BarChart3 className="w-5 h-5" />
+                  </button>
+                  <button
+                    onClick={() => setChartType('radar')}
+                    className={`p-2 rounded-lg transition-colors ${
+                      chartType === 'radar'
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                    }`}
+                    aria-label="Radar chart"
+                    title="Radar Chart"
+                  >
+                    <Radar className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+              <SkillsChart
+                skills={skills}
+                selectedSkillId={selectedSkillId}
+                onSkillClick={handleSkillClick}
+                chartType={chartType}
+                showHeader={false}
+              />
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+
+            {/* Search and Filter */}
+            <SearchAndFilter
+              simulations={simulations}
+              onFilterChange={setFilteredSimulations}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+            {/* Sort Options */}
+            <div className="glass rounded-xl shadow-lg p-4 mb-6 border border-white/20">
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium text-gray-700">Sort by:</label>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                  className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="date">Last Activity</option>
+                  <option value="progress">Progress</option>
+                  <option value="score">Score</option>
+                  <option value="name">Name</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Simulation List */}
+            <SimulationList
+              simulations={sortedSimulations}
+              selectedSkillId={selectedSkillId}
+              onSimulationClick={handleSimulationClick}
+            />
+          </div>
+
+          {/* Right Column - Recommendations */}
+          <div className="lg:col-span-1">
+            <RecommendationsPanel recommendations={mockDashboardData.recommendations} />
+          </div>
         </div>
-      </main>
+      </div>
     </div>
   );
 }
